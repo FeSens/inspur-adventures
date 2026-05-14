@@ -2,21 +2,55 @@
   description = "Inspur YPCB-00338 (xc7k480t) blink via openXC7 on macOS arm64";
 
   inputs = {
-    # Use git+https rather than the `github:` URI scheme so Nix clones
-    # over plain git instead of hitting api.github.com (which has been
-    # timing out from this network).
     openxc7.url = "git+https://github.com/openXC7/toolchain-nix";
+    nixpkgs.follows = "openxc7/nixpkgs";
   };
 
-  outputs = { self, openxc7, ... }: {
-    # Re-export the openXC7 dev shell for every supported system.
-    # openXC7's flake uses the legacy `devShell.<system>` output; modern
-    # Nix expects `devShells.<system>.default`, so we wrap.
-    # `nix develop` from this directory gives: yosys, nextpnr-xilinx,
-    # prjxray, fasm, fpga-assembler, openfpgaloader, pypy3 + python deps,
-    # and the env vars NEXTPNR_XILINX_DIR / PRJXRAY_DB_DIR / PYPY3.
-    devShells = builtins.mapAttrs
-      (system: shell: { default = shell; })
-      openxc7.devShell;
-  };
+  outputs = { self, openxc7, nixpkgs, ... }:
+    let
+      forAllSystems = nixpkgs.lib.genAttrs [
+        "aarch64-darwin"
+        "x86_64-darwin"
+        "aarch64-linux"
+        "x86_64-linux"
+      ];
+    in {
+      # Custom devShell built on top of openXC7's packages.
+      # We drop fpga-assembler (meta.platforms is Linux-only on
+      # aarch64-darwin, blocks evaluation) and ghdl/yosys-ghdl
+      # (we don't use VHDL). Everything else mirrors the upstream
+      # openXC7 devShell, including its shellHook env vars so the
+      # Makefile's NEXTPNR_XILINX_PYTHON_DIR / PRJXRAY_DB_DIR / PYPY3
+      # references resolve identically.
+      devShells = forAllSystems (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          ox = openxc7.packages.${system};
+          pyPkg = p: "${p}/lib/python3.12/site-packages/";
+        in {
+          default = pkgs.mkShell {
+            buildInputs = [
+              ox.nextpnr-xilinx
+              ox.prjxray
+              ox.fasm
+              pkgs.yosys
+              pkgs.openfpgaloader
+              pkgs.pypy310
+              pkgs.python312Packages.pyyaml
+              pkgs.python312Packages.textx
+              pkgs.python312Packages.simplejson
+              pkgs.python312Packages.intervaltree
+            ];
+
+            shellHook = ''
+              export NEXTPNR_XILINX_DIR=${ox.nextpnr-xilinx}
+              export NEXTPNR_XILINX_PYTHON_DIR=${ox.nextpnr-xilinx}/share/nextpnr/python/
+              export PRJXRAY_DB_DIR=${ox.nextpnr-xilinx}/share/nextpnr/external/prjxray-db
+              export PRJXRAY_PYTHON_DIR=${ox.prjxray}/usr/share/python3/
+              export PYTHONPATH=$PYTHONPATH:$PRJXRAY_PYTHON_DIR:${pyPkg ox.fasm}${pyPkg pkgs.python312Packages.textx}${pyPkg pkgs.python312Packages.arpeggio}${pyPkg pkgs.python312Packages.pyyaml}${pyPkg pkgs.python312Packages.simplejson}${pyPkg pkgs.python312Packages.intervaltree}${pyPkg pkgs.python312Packages.sortedcontainers}
+              export PYPY3=${pkgs.pypy310}/bin/pypy3.10
+            '';
+          };
+        });
+    };
 }
