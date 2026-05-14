@@ -2,7 +2,10 @@
   description = "Inspur YPCB-00338 (xc7k480t) blink via openXC7 on macOS arm64";
 
   inputs = {
-    openxc7.url = "github:openXC7/toolchain-nix";
+    # Use git+https rather than the `github:` URI scheme so Nix clones
+    # over plain git instead of hitting api.github.com (which has been
+    # timing out from this network).
+    openxc7.url = "git+https://github.com/openXC7/toolchain-nix";
   };
 
   outputs = { self, openxc7, ... }: {
