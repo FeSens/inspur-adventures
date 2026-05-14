@@ -26,7 +26,10 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           ox = openxc7.packages.${system};
-          pyPkg = p: "${p}/lib/python3.12/site-packages/";
+          # Trailing ':' is the PATH separator — without it the concatenated
+          # paths run together into one malformed entry and Python can't
+          # find e.g. the fasm module.
+          pyPkg = p: "${p}/lib/python3.12/site-packages/:";
         in {
           default = pkgs.mkShell {
             buildInputs = [
