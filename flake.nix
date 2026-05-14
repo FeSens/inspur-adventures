@@ -10,9 +10,13 @@
 
   outputs = { self, openxc7, ... }: {
     # Re-export the openXC7 dev shell for every supported system.
+    # openXC7's flake uses the legacy `devShell.<system>` output; modern
+    # Nix expects `devShells.<system>.default`, so we wrap.
     # `nix develop` from this directory gives: yosys, nextpnr-xilinx,
     # prjxray, fasm, fpga-assembler, openfpgaloader, pypy3 + python deps,
     # and the env vars NEXTPNR_XILINX_DIR / PRJXRAY_DB_DIR / PYPY3.
-    devShells = openxc7.devShell;
+    devShells = builtins.mapAttrs
+      (system: shell: { default = shell; })
+      openxc7.devShell;
   };
 }
