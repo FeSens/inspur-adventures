@@ -9,7 +9,9 @@ TOP      := blink
 PART     := xc7k480tffg1156-2
 DBPART   := xc7k480tffg1156
 FAMILY   := kintex7
-CABLE    := xilinx_pc
+CABLE    := xilinxPlatformCableUsb
+FIRMWARE := firmware/xusb_xp2.hex
+FIRMWARE_URL := https://raw.githubusercontent.com/bwhite/fpga-image-registration/master/edk_project/install_drivers/linux_drivers/pcusb/xusb_xp2.hex
 
 RTL      := rtl/blink.v
 XDC      := constraints/blink.xdc
@@ -52,11 +54,21 @@ $(BUILD)/$(PROJECT).bit: $(BUILD)/$(PROJECT).frames
 
 # ---- 5. Programming ----
 # `make detect` first to confirm the JTAG cable sees the FPGA's IDCODE.
-detect:
-	openFPGALoader --cable $(CABLE) --detect
+# Xilinx Platform Cable USB II is a Cypress FX2 device that needs firmware
+# loaded into RAM on every plug-in (xusb_xp2.hex). The driver auto-loads
+# it once we point --probe-firmware at the .hex file.
+$(FIRMWARE):
+	@mkdir -p $(@D)
+	curl -fsSL -o $@ $(FIRMWARE_URL)
 
-program: $(BUILD)/$(PROJECT).bit
-	openFPGALoader --cable $(CABLE) $<
+.PHONY: fetch-firmware
+fetch-firmware: $(FIRMWARE)
+
+detect: $(FIRMWARE)
+	openFPGALoader --cable $(CABLE) --probe-firmware $(FIRMWARE) --detect
+
+program: $(BUILD)/$(PROJECT).bit $(FIRMWARE)
+	openFPGALoader --cable $(CABLE) --probe-firmware $(FIRMWARE) $<
 
 # ---- Housekeeping ----
 clean:

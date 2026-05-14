@@ -1,4 +1,9 @@
 build/
+
+# Xilinx FX2 firmware for Platform Cable USB II — fetched on demand
+# via `make fetch-firmware`. Not redistributed in this repo (proprietary).
+firmware/xusb_xp2.hex
+
 *.bba
 *.bit
 *.fasm

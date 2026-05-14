@@ -30,6 +30,21 @@
           # paths run together into one malformed entry and Python can't
           # find e.g. the fasm module.
           pyPkg = p: "${p}/lib/python3.12/site-packages/:";
+
+          # nixpkgs ships openFPGALoader 0.12.1 which has NO Xilinx
+          # Platform Cable USB II driver (MODE_XPCU was added later, in
+          # master commit db92a5a). Our cable enumerates as 0x03fd:0x0013
+          # which is the exact VID:PID the driver matches. Build from a
+          # pinned master commit until a release ships with it.
+          openfpgaloader-xpcu = pkgs.openfpgaloader.overrideAttrs (_: {
+            version = "git-be5de3c";
+            src = pkgs.fetchFromGitHub {
+              owner = "trabucayre";
+              repo = "openFPGALoader";
+              rev = "be5de3c59667a73df810a6791b68ed71ef4a0212";
+              hash = "sha256-F8yddHA4yTGJCMZmtv/Adhts0Dv2yv8yfdI+73dKS1k=";
+            };
+          });
         in {
           default = pkgs.mkShell {
             buildInputs = [
@@ -37,7 +52,7 @@
               ox.prjxray
               ox.fasm
               pkgs.yosys
-              pkgs.openfpgaloader
+              openfpgaloader-xpcu
               pkgs.pypy310
               pkgs.python312Packages.pyyaml
               pkgs.python312Packages.textx
