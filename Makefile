@@ -75,11 +75,26 @@ $(FIRMWARE):
 .PHONY: fetch-firmware
 fetch-firmware: $(FIRMWARE)
 
+# XPCU/macOS USB state is occasionally flaky between runs ("no device
+# found" or aliased IDCODE reads). Retry up to 5 times -- success
+# usually lands within 2.
+OFL := openFPGALoader --cable $(CABLE) --probe-firmware $(FIRMWARE) $(FREQ) $(MISC_DEV)
+
 detect: $(FIRMWARE)
-	openFPGALoader --cable $(CABLE) --probe-firmware $(FIRMWARE) $(FREQ) $(MISC_DEV) --detect
+	@for i in 1 2 3 4 5; do \
+	  echo ">> detect attempt $$i"; \
+	  $(OFL) --detect && exit 0; \
+	  sleep 2; \
+	done; \
+	echo "detect failed after 5 attempts"; exit 1
 
 program: $(BUILD)/$(PROJECT).bit $(FIRMWARE)
-	openFPGALoader --cable $(CABLE) --probe-firmware $(FIRMWARE) $(FREQ) $(MISC_DEV) $<
+	@for i in 1 2 3 4 5; do \
+	  echo ">> program attempt $$i"; \
+	  $(OFL) --index-chain 0 $< && exit 0; \
+	  sleep 2; \
+	done; \
+	echo "program failed after 5 attempts"; exit 1
 
 # ---- Housekeeping ----
 clean:
