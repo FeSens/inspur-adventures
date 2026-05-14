@@ -1,0 +1,15 @@
+{
+  description = "Inspur YPCB-00338 (xc7k480t) blink via openXC7 on macOS arm64";
+
+  inputs = {
+    openxc7.url = "github:openXC7/toolchain-nix";
+  };
+
+  outputs = { self, openxc7, ... }: {
+    # Re-export the openXC7 dev shell for every supported system.
+    # `nix develop` from this directory gives: yosys, nextpnr-xilinx,
+    # prjxray, fasm, fpga-assembler, openfpgaloader, pypy3 + python deps,
+    # and the env vars NEXTPNR_XILINX_DIR / PRJXRAY_DB_DIR / PYPY3.
+    devShells = openxc7.devShell;
+  };
+}

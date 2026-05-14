@@ -1,0 +1,12 @@
+build/
+*.bba
+*.bit
+*.fasm
+*.frames
+*.json
+*.swp
+.DS_Store
+
+# Nix
+result
+result-*

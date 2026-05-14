@@ -1,0 +1,76 @@
+# Inspur YPCB-00338 blink -- openXC7 flow
+#
+# Run inside `nix develop` (see README). The dev shell exports:
+#   NEXTPNR_XILINX_DIR, NEXTPNR_XILINX_PYTHON_DIR, PRJXRAY_DB_DIR, PYPY3
+# and puts yosys / nextpnr-xilinx / fasm / bbasm / openFPGALoader on PATH.
+
+PROJECT  := blink
+TOP      := blink
+PART     := xc7k480tffg1156-2
+DBPART   := xc7k480tffg1156
+FAMILY   := kintex7
+CABLE    := xilinx_pc
+
+RTL      := rtl/blink.v
+XDC      := constraints/blink.xdc
+
+BUILD    := build
+CHIPDB   := $(BUILD)/chipdb
+
+PYPY3    ?= pypy3
+
+.PHONY: all program detect clean pnrclean help
+.DEFAULT_GOAL := all
+
+all: $(BUILD)/$(PROJECT).bit
+
+$(BUILD) $(CHIPDB):
+	mkdir -p $@
+
+# ---- 1. Synthesis: Verilog -> JSON netlist ----
+$(BUILD)/$(PROJECT).json: $(RTL) | $(BUILD)
+	yosys -p "synth_xilinx -flatten -abc9 -arch xc7 -top $(TOP); write_json $@" $(RTL)
+
+# ---- 2. Chipdb generation (one-time, ~5-15 min on first run with pypy3) ----
+# Cached in build/chipdb so `make clean` doesn't blow it away.
+$(CHIPDB)/$(DBPART).bin: | $(CHIPDB)
+	@echo ">> Generating chipdb for $(PART) (slow, but cached after)..."
+	$(PYPY3) $(NEXTPNR_XILINX_PYTHON_DIR)/bbaexport.py --device $(PART) --bba $(BUILD)/$(DBPART).bba
+	bbasm -l $(BUILD)/$(DBPART).bba $@
+	rm -f $(BUILD)/$(DBPART).bba
+
+# ---- 3. Place and route: JSON + XDC + chipdb -> FASM ----
+$(BUILD)/$(PROJECT).fasm: $(BUILD)/$(PROJECT).json $(CHIPDB)/$(DBPART).bin $(XDC)
+	nextpnr-xilinx --chipdb $(CHIPDB)/$(DBPART).bin --xdc $(XDC) --json $(BUILD)/$(PROJECT).json --fasm $@
+
+# ---- 4. FASM -> frames -> bitstream ----
+$(BUILD)/$(PROJECT).frames: $(BUILD)/$(PROJECT).fasm
+	fasm2frames --part $(PART) --db-root $(PRJXRAY_DB_DIR)/$(FAMILY) $< > $@
+
+$(BUILD)/$(PROJECT).bit: $(BUILD)/$(PROJECT).frames
+	xc7frames2bit --part_file $(PRJXRAY_DB_DIR)/$(FAMILY)/$(PART)/part.yaml --part_name $(PART) --frm_file $< --output_file $@
+
+# ---- 5. Programming ----
+# `make detect` first to confirm the JTAG cable sees the FPGA's IDCODE.
+detect:
+	openFPGALoader --cable $(CABLE) --detect
+
+program: $(BUILD)/$(PROJECT).bit
+	openFPGALoader --cable $(CABLE) $<
+
+# ---- Housekeeping ----
+clean:
+	rm -rf $(BUILD)
+
+# Keep the (slow-to-build) chipdb but blow away PnR artifacts.
+pnrclean:
+	rm -f $(BUILD)/$(PROJECT).json $(BUILD)/$(PROJECT).fasm \
+	      $(BUILD)/$(PROJECT).frames $(BUILD)/$(PROJECT).bit
+
+help:
+	@echo "Targets:"
+	@echo "  all       - build $(BUILD)/$(PROJECT).bit (default)"
+	@echo "  detect    - probe JTAG chain via openFPGALoader (--cable $(CABLE))"
+	@echo "  program   - load bitstream onto FPGA SRAM (volatile)"
+	@echo "  pnrclean  - delete PnR artifacts but keep chipdb"
+	@echo "  clean     - delete everything including chipdb"
