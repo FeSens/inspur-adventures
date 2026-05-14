@@ -13,6 +13,17 @@ CABLE    := xilinxPlatformCableUsb
 FIRMWARE := firmware/xusb_xp2.hex
 FIRMWARE_URL := https://raw.githubusercontent.com/bwhite/fpga-image-registration/master/edk_project/install_drivers/linux_drivers/pcusb/xusb_xp2.hex
 
+# Unknown JTAG device sits in front of the xc7k480t on this card
+# (probably an Inspur system CPLD). It reports IDCODE 0x10931093 which
+# isn't in openFPGALoader's DB, so we declare it explicitly with an
+# 8-bit IR (typical for XC9500XL-class CPLDs) to let chain-walk reach
+# the FPGA.
+MISC_DEV := --misc-device 0x10931093,8,inspur_cpld
+
+# Detection at the cable's 6 MHz default is flaky on this card (TDO bits
+# misalign / unknown IDCODE values pop up). 500 kHz is reliable.
+FREQ := --freq 500000
+
 RTL      := rtl/blink.v
 XDC      := constraints/blink.xdc
 
@@ -65,10 +76,10 @@ $(FIRMWARE):
 fetch-firmware: $(FIRMWARE)
 
 detect: $(FIRMWARE)
-	openFPGALoader --cable $(CABLE) --probe-firmware $(FIRMWARE) --detect
+	openFPGALoader --cable $(CABLE) --probe-firmware $(FIRMWARE) $(FREQ) $(MISC_DEV) --detect
 
 program: $(BUILD)/$(PROJECT).bit $(FIRMWARE)
-	openFPGALoader --cable $(CABLE) --probe-firmware $(FIRMWARE) $<
+	openFPGALoader --cable $(CABLE) --probe-firmware $(FIRMWARE) $(FREQ) $(MISC_DEV) $<
 
 # ---- Housekeeping ----
 clean:

@@ -36,7 +36,7 @@
           # master commit db92a5a). Our cable enumerates as 0x03fd:0x0013
           # which is the exact VID:PID the driver matches. Build from a
           # pinned master commit until a release ships with it.
-          openfpgaloader-xpcu = pkgs.openfpgaloader.overrideAttrs (_: {
+          openfpgaloader-xpcu = pkgs.openfpgaloader.overrideAttrs (old: {
             version = "git-be5de3c";
             src = pkgs.fetchFromGitHub {
               owner = "trabucayre";
@@ -44,6 +44,14 @@
               rev = "be5de3c59667a73df810a6791b68ed71ef4a0212";
               hash = "sha256-F8yddHA4yTGJCMZmtv/Adhts0Dv2yv8yfdI+73dKS1k=";
             };
+            # On macOS, libusb_bulk_transfer returns LIBUSB_ERROR_OVERFLOW
+            # when the host buffer is smaller than the bulk endpoint's
+            # wMaxPacketSize (512 B). This breaks the XPCU driver's 4-byte
+            # IDCODE reads. Patch fx2_ll.cpp to bounce small reads through
+            # a 512 B stack buffer.
+            patches = (old.patches or []) ++ [
+              ./patches/openfpgaloader-fx2-macos-overflow.patch
+            ];
           });
         in {
           default = pkgs.mkShell {
