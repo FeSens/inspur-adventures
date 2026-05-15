@@ -20,9 +20,13 @@ FIRMWARE_URL := https://raw.githubusercontent.com/bwhite/fpga-image-registration
 # the FPGA.
 MISC_DEV := --misc-device 0x10931093,8,inspur_cpld
 
-# Detection at the cable's 6 MHz default is flaky on this card (TDO bits
-# misalign / unknown IDCODE values pop up). 500 kHz is reliable.
-FREQ := --freq 500000
+# Detection needs reliable TDO read-back -> use the cable's slow floor
+# (we request 500 kHz; XPCU divider clamps to ~750 kHz). Programming is
+# almost entirely shifts in one direction with only an end-of-stream
+# status check, so it tolerates the cable's default 6 MHz. Faster TCK
+# during program drops the 18 MB bitstream upload from ~3 min to ~24 s.
+FREQ_DETECT  := --freq 500000
+FREQ_PROGRAM := --freq 6000000
 
 RTL      := rtl/blink.v
 XDC      := constraints/blink.xdc
@@ -78,12 +82,12 @@ fetch-firmware: $(FIRMWARE)
 # XPCU/macOS USB state is occasionally flaky between runs ("no device
 # found" or aliased IDCODE reads). Retry up to 5 times -- success
 # usually lands within 2.
-OFL := openFPGALoader --cable $(CABLE) --probe-firmware $(FIRMWARE) $(FREQ) $(MISC_DEV)
+OFL_BASE := openFPGALoader --cable $(CABLE) --probe-firmware $(FIRMWARE) $(MISC_DEV)
 
 detect: $(FIRMWARE)
 	@for i in 1 2 3 4 5; do \
 	  echo ">> detect attempt $$i"; \
-	  $(OFL) --detect && exit 0; \
+	  $(OFL_BASE) $(FREQ_DETECT) --detect && exit 0; \
 	  sleep 2; \
 	done; \
 	echo "detect failed after 5 attempts"; exit 1
@@ -91,7 +95,7 @@ detect: $(FIRMWARE)
 program: $(BUILD)/$(PROJECT).bit $(FIRMWARE)
 	@for i in 1 2 3 4 5; do \
 	  echo ">> program attempt $$i"; \
-	  $(OFL) --index-chain 0 $< && exit 0; \
+	  $(OFL_BASE) $(FREQ_PROGRAM) --index-chain 0 $< && exit 0; \
 	  sleep 2; \
 	done; \
 	echo "program failed after 5 attempts"; exit 1
