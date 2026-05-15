@@ -98,6 +98,17 @@ inspur-adventures/
 └── build/                 # gitignored: .json .fasm .frames .bit + chipdb/
 ```
 
+## Claude Code skill
+
+A skill file at [`skills/ypcb-00338/SKILL.md`](skills/ypcb-00338/SKILL.md) packages the full bring-up procedure (every gotcha, every patch, every retry quirk) into a form Claude Code can invoke automatically. Install it with:
+
+```sh
+mkdir -p ~/.claude/skills/ypcb-00338
+cp skills/ypcb-00338/SKILL.md ~/.claude/skills/ypcb-00338/
+```
+
+After that, mentioning *YPCB-00338*, *xc7k480t*, or *openXC7 on macOS* in any future Claude Code session triggers the skill.
+
 ## References
 
 - LiteX board file: <https://github.com/litex-hub/litex-boards/commit/6d58ae6b31d80b255de12c2d3f5bfefda4c38b90>
