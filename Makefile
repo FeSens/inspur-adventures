@@ -20,12 +20,12 @@ FIRMWARE_URL := https://raw.githubusercontent.com/bwhite/fpga-image-registration
 # the FPGA.
 MISC_DEV := --misc-device 0x10931093,8,inspur_cpld
 
-# Detection needs reliable TDO read-back -> use the cable's slow floor
-# (we request 500 kHz; XPCU divider clamps to ~750 kHz). Programming is
-# almost entirely shifts in one direction with only an end-of-stream
-# status check, so it tolerates the cable's default 6 MHz. Faster TCK
-# during program drops the 18 MB bitstream upload from ~3 min to ~24 s.
-FREQ_DETECT  := --freq 500000
+# Both detect and program at 6 MHz. Empirically the per-call success
+# rate is ~30-40% regardless of TCK (750 kHz through 6 MHz all behave
+# the same); the flakiness is USB-state on macOS, not signal-integrity.
+# Detect time is sub-second either way, so we just match program freq.
+# The 5x retry loop below covers the flakiness.
+FREQ_DETECT  := --freq 6000000
 FREQ_PROGRAM := --freq 6000000
 
 RTL      := rtl/blink.v
