@@ -1,6 +1,6 @@
 ---
 name: ypcb-00338
-description: Bring up an Inspur YPCB-00338/YPCB-00388-1P1 Kintex-7 (xc7k480t) PCIe accelerator card from a Mac (arm64) using only open-source tools (openXC7 via Nix, no Docker) and a Xilinx Platform Cable USB II clone — use when the user mentions YPCB-00338, YPCB-00388, Inspur Kintex-7 accelerator, xc7k480t, openXC7 on macOS, or asks how to flash this specific card.
+description: Bring up an Inspur YPCB-00338/YPCB-00388-1P1 Kintex-7 (xc7k480t) PCIe accelerator card from a Mac (arm64) using only open-source tools (openXC7 via Nix, no Docker) and a Xilinx DLC10 / Platform Cable USB II clone — use when the user mentions YPCB-00338, YPCB-00388, Inspur Kintex-7 accelerator, xc7k480t, openXC7 on macOS, DLC10, XPCU, or asks how to flash this specific card.
 user-invocable: true
 allowed-tools:
   - Read
@@ -18,7 +18,7 @@ allowed-tools:
 
 - **FPGA card:** Inspur YPCB-00338-1P1 (also labelled YPCB-00388-1P1) — Xilinx Kintex-7 `xc7k480t-ffg1156-2`, ~80 USD on AliExpress/eBay, retired Inspur server accelerator
 - **Host:** macOS arm64 (Apple Silicon). x86_64-darwin should also work but is untested by this skill.
-- **JTAG cable:** Xilinx Platform Cable USB II clone enumerating as `0x03fd:0x0013` in its pre-firmware state. Genuine cables and other PIDs may need different patches.
+- **JTAG cable:** Xilinx DLC10 / Platform Cable USB II clone enumerating as `0x03fd:0x0013` in its pre-firmware state and `0x03fd:0x0008` after `xusb_xp2.hex` loads. Genuine cables and other firmware/PID combinations may need different patches.
 - **Power:** PCIe riser + ATX bench supply, OR card in a regular host PC. The card draws ~12 V via the PCIe slot.
 
 If the user has different hardware (different host OS, FT2232H cable, dev board with built-in USB-JTAG), do NOT follow this skill blindly — the patches and cable name are specific to the combo above.
@@ -38,11 +38,15 @@ rtl/blink.v ──yosys──> .json ──nextpnr-xilinx──> .fasm
                                               FPGA running
 ```
 
-All tools come from the openXC7 Nix flake (`github:openXC7/toolchain-nix`), with three local overrides:
+All tools come from the openXC7 Nix flake (`github:openXC7/toolchain-nix`), with local overrides:
 
 1. Custom devShell that drops `fpga-assembler` (`meta.platforms` is Linux-only, blocks aarch64-darwin evaluation) and `ghdl`/`yosys-ghdl` (VHDL, unused).
 2. `pkgs.openfpgaloader` overridden to build from upstream master commit `be5de3c` — nixpkgs ships 0.12.1 which has **no** Xilinx Platform Cable USB II driver; the `xilinxPlatformCableUSB` driver landed post-v0.13.1.
-3. A patch on `fx2_ll.cpp::read()` that bounces small bulk reads through a 512 B buffer. macOS libusb returns `LIBUSB_ERROR_OVERFLOW` if the host buffer is smaller than the bulk endpoint's `wMaxPacketSize`; Linux is lenient; the XPCU driver issues 4-byte IDCODE reads that trigger this on macOS.
+3. `openFPGALoader` and `libftdi1` both build against libusb `1.0.29` so the shell does not mix libusb ABIs.
+4. A patch on `fx2_ll.cpp::read()` that bounces small bulk reads through a 512 B buffer. macOS libusb returns `LIBUSB_ERROR_OVERFLOW` if the host buffer is smaller than the bulk endpoint's `wMaxPacketSize`; Linux is lenient; the XPCU driver issues small IDCODE reads that trigger this on macOS.
+5. A patch on `fx2_ll.cpp::{read_ctrl,write_ctrl}()` that raises vendor-control timeout to 1 s and retries once on `LIBUSB_ERROR_TIMEOUT`.
+6. A patch that clears the XPCU bulk endpoints (`0x02` OUT, `0x86` IN) after claiming interface 0.
+7. A descriptor-aware XPCU patch that skips `set_interface_alt_setting(0, 1)` when the firmware exposes only alternate setting 0. This is the key DLC10 fix.
 
 ## Step 1. Install Nix
 
@@ -78,6 +82,11 @@ inspur-adventures/
 ├── rtl/blink.v                                      # 3-LED blink
 ├── constraints/blink.xdc                            # AA28 clk + P30/M30/N30 LEDs (LVCMOS18)
 ├── patches/openfpgaloader-fx2-macos-overflow.patch  # 512 B bounce buffer
+├── patches/openfpgaloader-fx2-macos-ctrl-timeout.patch
+├── patches/openfpgaloader-fx2-macos-clear-halt.patch
+├── patches/openfpgaloader-xpcu-skip-missing-alt.patch
+├── scripts/xpcu_descriptor.py                       # inspect/load XPCU firmware descriptors
+├── scripts/xpcu_reset.py                            # best-effort libusb reset helper
 ├── firmware/.gitkeep                                # xusb_xp2.hex fetched at build time
 └── skills/ypcb-00338/SKILL.md                       # this file
 ```
@@ -117,14 +126,36 @@ If yosys / nextpnr-xilinx errors out before that, fix the RTL/XDC rather than th
 
 ```sh
 make detect    # should report idcode 0x23751093, model xc7k480t
-make program   # ~60 s for an 18 MB bitstream at 6 MHz TCK
+make program   # ~35-60 s for an 18 MB bitstream at 6 MHz TCK
 ```
 
-Both targets have a 5× retry loop. The cable's `set_interface_alt_setting(0, 1)` call fails with `LIBUSB_ERROR_OTHER` on macOS, leaving residual USB state that occasionally bricks the next operation. ~30–40 % of single calls fail; the retry loop covers it.
+`make detect` runs at 500 kHz requested TCK (openFPGALoader maps this to 750 kHz real). `make program` runs at 6 MHz. Both targets have a 10x retry loop, but after the descriptor-aware alt-setting patch the normal path should succeed on attempt 1.
 
 Success markers:
-- `make detect` → block showing `idcode 0x23751093  model xc7k480t  irlength 6` (may appear duplicated 2–3× due to chain-walk artifacts; ignore the duplicates).
-- `make program` → final line `ir: 3 isc_done 1 isc_ena 1 init 1 done 1`. `done 1` = `CONFIG_DONE` pin asserted = FPGA is running the bitstream.
+- `make detect` → block showing `idcode 0x23751093  model xc7k480t  irlength 6`.
+- `make program` → final status includes `done 1`. `done 1` = `CONFIG_DONE` pin asserted = FPGA is running the bitstream.
+- Seeing `USB alternate interface 1 not present; keeping current setting` is expected for this DLC10 firmware and means the local XPCU patch is active.
+
+Verified working state from this scaffold:
+
+```text
+USB alternate interface 1 not present; keeping current setting
+FX2 version:    fc08
+CPLD version:   feff
+Const0 version: b503
+Const1 version: 0400
+Const2 version: 0d20
+status 43 connected: yes
+Jtag frequency : requested 500000 Hz -> real 750000 Hz
+index 0:
+        idcode 0x23751093
+        manufacturer xilinx
+        family kintex7
+        model  xc7k480t
+        irlength 6
+```
+
+`make program` has also been verified to load `build/blink.bit` fully at 6 MHz and finish with `done 1`.
 
 ## Troubleshooting
 
@@ -136,11 +167,23 @@ Success markers:
 | openFPGALoader: `xilinx_pc not found` or no `xilinx_*` in `--list-cables` | nixpkgs ships openFPGALoader 0.12.1 which has no XPCU driver. | The scaffold overrides openfpgaloader to build from master. |
 | openFPGALoader: `Error: fail to open /var/empty/Xilinx/…/xusb_xp2.hex` | Cable needs firmware loaded into FX2 RAM. | `make fetch-firmware` (already wired into `detect`/`program` deps). |
 | `FX2 read error: LIBUSB_ERROR_OVERFLOW` | macOS libusb requires host buffer ≥ endpoint wMaxPacketSize for bulk reads; XPCU driver does 4-byte reads. | `patches/openfpgaloader-fx2-macos-overflow.patch` (in scaffold). |
-| `JTAG init failed with: TDO is stuck at 0` | Target FPGA unpowered, or JTAG header wired wrong, or `set_interface_alt_setting` failed and you're hitting OVERFLOW. | (a) Power-cycle the card; verify cable LED goes green. (b) Confirm patch applied (rebuild Nix shell). |
+| `unable to select alternate interface 1: LIBUSB_ERROR_OTHER` | openFPGALoader tried to select alt setting 1, but this DLC10 firmware exposes only alt setting 0 after re-enumeration. | Confirm `patches/openfpgaloader-xpcu-skip-missing-alt.patch` is applied and rebuild with `nix develop --command openFPGALoader --version`. |
+| `JTAG init failed with: TDO is stuck at 0` | Target FPGA unpowered, JTAG header wired wrong, or XPCU USB state wedged after an earlier failed attempt. | (a) Power-cycle the card; verify cable LED goes green. (b) Unplug/replug the USB cable. (c) Confirm patches applied. |
 | `JTAG init failed with: Unknown device with IDCODE: 0x10931093` | Inspur system CPLD in chain not in openFPGALoader DB. | Add `--misc-device 0x10931093,8,inspur_cpld` (already in Makefile). |
 | `Error: more than one FPGA found, Use --index-chain to force selection` | Chain-walk reports the FPGA 2–3× (artifact of the unknown-device declaration). | `--index-chain 0` (already in Makefile). |
-| `Error: no device found` / silent failure | USB state quirk from the failed `alt_setting` call. | Retry. Lower TCK doesn't help (tested 750 kHz–6 MHz, same ~35 % per-call failure rate). Retry loop catches it. |
+| `Error: no device found` immediately after a failed USB operation | macOS can drop or wedge the FX2 after a timed-out control transfer. | Physical USB unplug/replug is the reliable recovery. `scripts/xpcu_reset.py` is only best-effort. |
 | LEDs stay dark after `done 1` | (a) Active-low polarity, (b) clock not running, (c) wrong pin mapping. | Flash `assign led = 3'b101;` static pattern to disambiguate. If LEDs match the alternating pattern → polarity OK, clock OK, pins OK. If all same state → re-check XDC against the actual board silkscreen. |
+
+## XPCU descriptor probe
+
+Use the local probe when debugging firmware enumeration without running a full JTAG detect:
+
+```sh
+nix develop --command python3 scripts/xpcu_descriptor.py
+nix develop --command python3 scripts/xpcu_descriptor.py --load-firmware firmware/xusb_xp2.hex
+```
+
+Known-good post-firmware output for the DLC10 shows `03fd:0008`, one interface, one alternate setting (`bAlternateSetting=0`), and bulk endpoints `0x02` OUT / `0x86` IN. Endpoint `wMaxPacketSize` may show 64 or 512 depending on the active configuration chosen by macOS/libusb; both have worked with the patched driver.
 
 ## Reference: pinout (LiteX + TiferKing agree)
 

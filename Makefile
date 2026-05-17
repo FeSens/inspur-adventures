@@ -20,12 +20,10 @@ FIRMWARE_URL := https://raw.githubusercontent.com/bwhite/fpga-image-registration
 # the FPGA.
 MISC_DEV := --misc-device 0x10931093,8,inspur_cpld
 
-# Both detect and program at 6 MHz. Empirically the per-call success
-# rate is ~30-40% regardless of TCK (750 kHz through 6 MHz all behave
-# the same); the flakiness is USB-state on macOS, not signal-integrity.
-# Detect time is sub-second either way, so we just match program freq.
-# The 5x retry loop below covers the flakiness.
-FREQ_DETECT  := --freq 6000000
+# Detect at 500 kHz (conservative SI margin on the JTAG chain;
+# detect is short either way), program at 6 MHz (faster bitstream
+# load for the ~18 MB .bit).
+FREQ_DETECT  := --freq 500000
 FREQ_PROGRAM := --freq 6000000
 
 RTL      := rtl/blink.v
@@ -80,25 +78,36 @@ $(FIRMWARE):
 fetch-firmware: $(FIRMWARE)
 
 # XPCU/macOS USB state is occasionally flaky between runs ("no device
-# found" or aliased IDCODE reads). Retry up to 5 times -- success
-# usually lands within 2.
+# found", aliased IDCODE reads, GPIO_TRANSFER wedge). Retry up to 10
+# times. When attempt 1 fails specifically with GPIO_TRANSFER timeout,
+# the cable's USB control endpoint wedges; subsequent retries all fail
+# at "Unable to read constant" and only a physical USB replug recovers.
+# Software libusb_reset_device does NOT recover a wedged cable on macOS
+# (the reset itself times out and macOS drops the device from the bus).
 OFL_BASE := openFPGALoader --cable $(CABLE) --probe-firmware $(FIRMWARE) $(MISC_DEV)
+RETRIES  := $(shell seq 1 10)
 
 detect: $(FIRMWARE)
-	@for i in 1 2 3 4 5; do \
+	@for i in $(RETRIES); do \
 	  echo ">> detect attempt $$i"; \
 	  $(OFL_BASE) $(FREQ_DETECT) --detect && exit 0; \
 	  sleep 2; \
 	done; \
-	echo "detect failed after 5 attempts"; exit 1
+	echo "detect failed after 10 attempts -- if all attempts after #1"; \
+	echo "showed 'Unable to read constant', the cable is wedged. Physical"; \
+	echo "unplug+replug of the USB cable from the Mac is required."; \
+	exit 1
 
 program: $(BUILD)/$(PROJECT).bit $(FIRMWARE)
-	@for i in 1 2 3 4 5; do \
+	@for i in $(RETRIES); do \
 	  echo ">> program attempt $$i"; \
 	  $(OFL_BASE) $(FREQ_PROGRAM) --index-chain 0 $< && exit 0; \
 	  sleep 2; \
 	done; \
-	echo "program failed after 5 attempts"; exit 1
+	echo "program failed after 10 attempts -- if all attempts after #1"; \
+	echo "showed 'Unable to read constant', the cable is wedged. Physical"; \
+	echo "unplug+replug of the USB cable from the Mac is required."; \
+	exit 1
 
 # ---- Housekeeping ----
 clean:
